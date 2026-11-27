@@ -1,0 +1,5 @@
+# Truncation ablation on arm E: drop the watch-list; its mass moves to the rest bucket.
+base: e.yaml
+distill:
+  arm: E_nowatch
+  use_watch: false

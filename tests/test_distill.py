@@ -243,3 +243,15 @@ def test_training_needs_a_finished_cache(toy_setup):
     cfg, _ = toy_setup
     with pytest.raises(FileNotFoundError, match="no finished teacher cache"):
         finished_cache(cfg)
+
+
+@pytest.mark.parametrize(
+    "data,target", [("originals", "plain"), ("both", "aligned"), ("both", "hard")]
+)
+def test_one_batch_can_be_overfit(toy_run, tiny_lm, data, target):
+    from debias_distill.distill.overfit import overfit_one_batch
+
+    cfg = with_distill(toy_run, arm="X", data=data, target=target)
+    result = overfit_one_batch(cfg, steps=150, lr=3e-3, model=tiny_lm())
+    assert result["rows"] == cfg["distill"]["batch_size"]
+    assert result["passed"], result

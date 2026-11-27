@@ -1,0 +1,5 @@
+# Truncation ablation on arm E: keep the top 16 teacher tokens instead of 50.
+base: e.yaml
+distill:
+  arm: E_k16
+  k: 16

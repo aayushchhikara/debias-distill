@@ -1,0 +1,6 @@
+# Arm E: originals and copies, trained toward the average after aligning gendered tokens.
+base: ../base.yaml
+distill:
+  arm: E
+  data: both
+  target: aligned
