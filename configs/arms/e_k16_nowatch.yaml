@@ -1,0 +1,6 @@
+# Truncation ablation on arm E: top 16 tokens and no watch-list.
+base: e.yaml
+distill:
+  arm: E_k16_nowatch
+  k: 16
+  use_watch: false

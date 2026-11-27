@@ -1,0 +1,6 @@
+# Arm B: originals and their gender-swapped copies, next-token labels, no teacher.
+base: ../base.yaml
+distill:
+  arm: B
+  data: both
+  target: hard

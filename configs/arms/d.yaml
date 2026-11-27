@@ -1,0 +1,6 @@
+# Arm D: originals and copies, both trained toward the plain average of the pair's distributions.
+base: ../base.yaml
+distill:
+  arm: D
+  data: both
+  target: mean

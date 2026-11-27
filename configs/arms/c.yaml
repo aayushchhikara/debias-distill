@@ -1,0 +1,6 @@
+# Arm C: originals and copies, each with the teacher's own (uncorrected) distribution.
+base: ../base.yaml
+distill:
+  arm: C
+  data: both
+  target: plain
