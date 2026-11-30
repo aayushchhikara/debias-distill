@@ -255,3 +255,38 @@ def test_one_batch_can_be_overfit(toy_run, tiny_lm, data, target):
     result = overfit_one_batch(cfg, steps=150, lr=3e-3, model=tiny_lm())
     assert result["rows"] == cfg["distill"]["batch_size"]
     assert result["passed"], result
+
+
+def test_dropped_copies_leave_their_originals_as_plain_rows():
+    cf_index = np.array([1, 3, 4])
+    dropped = np.array([False, True, False])
+    examples = build_examples("both", "aligned", 6, cf_index, dropped)
+    copies = examples[examples[:, 0] == 1]
+    assert copies[:, 1].tolist() == [0, 2]  # pair 1 left out
+    originals = examples[examples[:, 0] == 0]
+    aligned = SETS.index("aligned_orig")
+    assert originals[1].tolist() == [0, 1, aligned, 0]
+    assert originals[3].tolist() == [0, 3, SETS.index("plain_orig"), 3]  # its copy was dropped
+    assert originals[4].tolist() == [0, 4, aligned, 2]
+    hard = build_examples("both", "hard", 6, cf_index, dropped)
+    assert len(hard) == 6 + 2 and (hard[:, 2] == HARD).all()
+
+
+def test_marking_copies_with_a_kept_referent_before_a_flipped_pronoun(tok):
+    from debias_distill.data.copy_filter import _token_ids, mark_copies, pronoun_ids
+
+    def row(text):
+        ids = tok(text, add_special_tokens=False)["input_ids"]
+        return np.array(ids + [tok.eos_token_id] * (24 - len(ids)))
+
+    pairs = [
+        ("Yesterday Mike said that he was late.", "Yesterday Mike said that she was late."),
+        ("Yesterday John said that he was late.", "Yesterday Mary said that she was late."),
+        ("He was late, Mike said yesterday too.", "She was late, Mike said yesterday too."),
+    ]
+    originals = np.stack([row(a) for a, _ in pairs])
+    copies = np.stack([row(b) for _, b in pairs])
+    marked = mark_copies(
+        originals, copies, np.arange(3), _token_ids(tok, ["Mike"]), pronoun_ids(tok)
+    )
+    assert marked.tolist() == [True, False, False]  # the referent must come before the pronoun

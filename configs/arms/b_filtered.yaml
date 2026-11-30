@@ -1,0 +1,6 @@
+# Post-hoc variant of arm B: leaves out copies where a pronoun flipped next to an
+# unswapped referent (data.copy_filter). Not one of the pre-registered arms.
+base: b.yaml
+distill:
+  arm: B_filtered
+  drop_copies: true

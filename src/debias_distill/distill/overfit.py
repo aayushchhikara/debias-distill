@@ -32,7 +32,11 @@ def overfit_one_batch(cfg: dict, steps: int = 100, lr: float = 1e-4, model=None)
     device = get_device(cfg["device"])
     batches = Batches(cfg, finished_cache(cfg), device)
     examples = build_examples(
-        settings["data"], settings["target"], len(batches.tokens[0]), batches.cf_index
+        settings["data"],
+        settings["target"],
+        len(batches.tokens[0]),
+        batches.cf_index,
+        batches.dropped,
     )
     index = batch_order(len(examples), settings["batch_size"], 0, cfg["seed"])
     batch = batches.load(examples[np.sort(index)])
