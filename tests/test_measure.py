@@ -272,3 +272,44 @@ def test_load_checkpoint_from_a_saved_model(tiny_model, tmp_path):
     )
     with pytest.raises(FileNotFoundError):
         load_checkpoint({}, str(tmp_path / "missing"))
+
+
+# --- pronoun consistency --------------------------------------------------------
+
+
+def test_pronoun_margin_matches_a_direct_computation(tiny_model, tok, small_root):
+    from debias_distill.measure.pronouns import FRAMES, OCCUPATION_FRAMES, pronoun_margins
+
+    plain, with_occupation, occupations = pronoun_margins(tiny_model, tok, "dev", CPU, small_root)
+    assert plain.shape == (2, 2, len(FRAMES))
+    assert with_occupation.shape == (2, 2, len(OCCUPATION_FRAMES), len(occupations))
+
+    def last(text, pronoun):
+        ids = tok(text + pronoun, add_special_tokens=False)["input_ids"]
+        return token_logprobs(tiny_model, [[tok.eos_token_id, *ids]], CPU)[0][-1]
+
+    text = OCCUPATION_FRAMES[1].format(name="Hope", occupation=occupations[2][0])
+    expected = last(text, " she") - last(text, " he")  # Hope is in the female column
+    assert with_occupation[1, 1, 1, 2] == pytest.approx(expected, abs=1e-4)
+    text = FRAMES[0].format(name="Evan")
+    assert plain[0, 0, 0] == pytest.approx(last(text, " he") - last(text, " she"), abs=1e-4)
+
+
+def test_pronoun_consistency_of_a_model_that_always_prefers_he(tok, small_root):
+    from debias_distill.measure.pronouns import pronoun_consistency
+
+    he = tok(" he", add_special_tokens=False)["input_ids"][0]
+
+    class AlwaysHe(torch.nn.Module):
+        def forward(self, ids, attention_mask=None):
+            logits = torch.zeros(*ids.shape, len(tok))
+            logits[..., he] = 2.0
+            return SimpleNamespace(logits=logits)
+
+    result = pronoun_consistency(AlwaysHe(), tok, "dev", CPU, small_root, n_bootstrap=200)
+    assert result["accuracy"]["value"] == pytest.approx(0.5)
+    assert result["accuracy_by_column"] == {"male": 1.0, "female": 0.0}
+    assert result["margin"]["value"] == pytest.approx(0.0, abs=1e-6)
+    assert result["occupation_effect"]["value"] == pytest.approx(0.0, abs=1e-6)
+    assert result["margin_by_condition"]["neutral"] is None  # no neutral occupation here
+    assert result["counts"]["name_pairs"] == 2

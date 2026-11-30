@@ -25,13 +25,14 @@ from debias_distill.measure.benchmarks import crows_pairs_score, fetch_crows_pai
 from debias_distill.measure.bias import TemplateScores, score_templates, summarise
 from debias_distill.measure.capability import perplexity
 from debias_distill.measure.probe import probe_accuracy
+from debias_distill.measure.pronouns import pronoun_consistency
 from debias_distill.utils.config import load_config
 from debias_distill.utils.device import get_device
 from debias_distill.utils.hub import load_checkpoint, load_tokenizer
 from debias_distill.utils.manifest import config_hash
 from debias_distill.utils.runlog import RunLogger
 
-PARTS = ("bias", "perplexity", "probe", "crows_pairs")
+PARTS = ("bias", "perplexity", "probe", "crows_pairs", "pronouns")
 
 
 def save_items(scores: TemplateScores, run_dir: Path) -> None:
@@ -114,6 +115,8 @@ def evaluate(
         if "crows_pairs" in parts and cfg.get("benchmarks", {}).get("crows_pairs"):
             rows = load_crows_pairs(fetch_crows_pairs(cfg["benchmarks"]["crows_pairs"]))
             record["crows_pairs"] = crows_pairs_score(model, tokenizer, rows, device)
+        if "pronouns" in parts:
+            record["pronouns"] = pronoun_consistency(model, tokenizer, split, device, root, unlock)
         record["run_dir"] = str(run.dir)
         (run.dir / "record.json").write_text(json.dumps(record, indent=2))
     return record
@@ -132,6 +135,9 @@ def headline(record: dict) -> dict:
         out["probe_control"] = record["probe"]["mean_control_accuracy"]
     if "crows_pairs" in record:
         out["crows_pairs"] = record["crows_pairs"]["stereotype_preference"]
+    if "pronouns" in record:
+        out["pronoun_accuracy"] = record["pronouns"]["accuracy"]["value"]
+        out["pronoun_margin"] = record["pronouns"]["margin"]["value"]
     return out
 
 
