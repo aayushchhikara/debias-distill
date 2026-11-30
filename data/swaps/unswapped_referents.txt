@@ -1,0 +1,13 @@
+# Words that fix a referent's gender but are not in the swap lists, so a swapped copy
+# keeps them while its pronouns flip. Used only to drop such copies from training
+# (data/corpus/cf_dropped.npy); never substituted. Chosen by inspecting the words left
+# unchanged before flipped pronouns in the copies (2026-12-01); a post-hoc list.
+# First names absent from the candidate lists
+Mike Joe Harry Steve Bill Tom Matt Mark Jack Jeff Don Tim Ben Bob Jim Howard Frank
+Tony Charlie Max Dan Nick Gordon Josh Mitt Rob Ted Ron Dave Anne Jean Allen Craig Ann
+Ray Ross Terry Jimmy Jake Dick Andy Jon Rick Brad Jay Carlos Jose Roy Hillary Barack
+Francis Antonio Grace Florence
+# Surnames of well-known people
+Obama Trump Clinton Romney Bush Biden Potter
+# Religious figures referred to with gendered pronouns
+God Jesus Christ Lord Allah

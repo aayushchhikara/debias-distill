@@ -7,8 +7,9 @@ An arm is a choice of data and targets (`distill.data`, `distill.target`):
           mean            the average of the distributions for a row and its copy
           aligned         the same average after aligning gendered tokens
           hard            next-token labels, no teacher
-Rows without a copy always use the plain target. Every arm takes the same number
-of optimizer steps. A run is checkpointed and resumes when started again with the
+Rows without a copy always use the plain target. `distill.drop_copies: true` leaves
+out the copies marked by `data.copy_filter`; their originals train as rows without a
+copy. Every arm takes the same number of optimizer steps. A run is checkpointed and resumes when started again with the
 same run id.
 
 Usage:
@@ -26,6 +27,7 @@ import numpy as np
 import torch
 from tqdm import tqdm
 
+from debias_distill.data.copy_filter import DROPPED_FILE
 from debias_distill.distill.losses import next_token_loss, truncated_kl
 from debias_distill.teacher.cache_targets import SETS, finished_cache, load_targets
 from debias_distill.utils.config import load_config
@@ -42,10 +44,13 @@ TARGET_SETS = {  # target -> (set for originals with a copy, set for copies)
 HARD = -1
 
 
-def build_examples(data: str, target: str, n_rows: int, cf_index: np.ndarray) -> np.ndarray:
+def build_examples(
+    data: str, target: str, n_rows: int, cf_index: np.ndarray, dropped: np.ndarray | None = None
+) -> np.ndarray:
     """One line per training example: (is_copy, token row, target set, target row).
 
-    The target set indexes `SETS`, or is -1 for hard labels.
+    The target set indexes `SETS`, or is -1 for hard labels. `dropped` marks copies to
+    leave out; their originals are treated as rows without a copy.
     """
     if data not in ("originals", "both"):
         raise ValueError(f"unknown distill.data {data!r}")
@@ -53,6 +58,8 @@ def build_examples(data: str, target: str, n_rows: int, cf_index: np.ndarray) ->
         raise ValueError(f"unknown distill.target {target!r}")
     rows = np.arange(n_rows)
     pairs = np.arange(len(cf_index))
+    if dropped is not None:
+        pairs = pairs[~dropped]
     plain = SETS.index("plain_orig")
     originals = np.stack([np.zeros_like(rows), rows, np.full(n_rows, plain), rows], axis=1)
     copies = np.stack([np.ones_like(pairs), pairs, np.zeros_like(pairs), pairs], axis=1)
@@ -61,8 +68,8 @@ def build_examples(data: str, target: str, n_rows: int, cf_index: np.ndarray) ->
     else:
         for_originals, for_copies = (SETS.index(name) for name in TARGET_SETS[target])
         if for_originals != plain:  # the pair-level sets are indexed by pair, not by row
-            originals[cf_index, 2] = for_originals
-            originals[cf_index, 3] = pairs
+            originals[cf_index[pairs], 2] = for_originals
+            originals[cf_index[pairs], 3] = pairs
         copies[:, 2] = for_copies
     return originals if data == "originals" else np.concatenate([originals, copies])
 
@@ -85,6 +92,11 @@ class Batches:
             np.load(corpus / "cf_tokens.npy", mmap_mode="r"),
         )
         self.cf_index = np.load(corpus / "cf_index.npy")
+        self.dropped = None
+        if cfg["distill"].get("drop_copies"):
+            self.dropped = np.load(corpus / DROPPED_FILE)
+            if len(self.dropped) != len(self.cf_index):
+                raise ValueError(f"{DROPPED_FILE} does not match the corpus; rebuild it")
         self.targets = {name: load_targets(cache_dir, name) for name in SETS}
         meta = json.loads((cache_dir / "meta.json").read_text())
         self.watch_ids = torch.tensor(meta["watch_token_ids"], dtype=torch.long, device=device)
@@ -142,7 +154,11 @@ def train(cfg: dict, run_id: str | None = None, model=None, progress: bool = Fal
     cache_dir = finished_cache(cfg)
     batches = Batches(cfg, cache_dir, device)
     examples = build_examples(
-        settings["data"], settings["target"], len(batches.tokens[0]), batches.cf_index
+        settings["data"],
+        settings["target"],
+        len(batches.tokens[0]),
+        batches.cf_index,
+        batches.dropped,
     )
     if model is None:
         model = load_model(cfg, "student", dtype=torch.float32)
@@ -206,6 +222,7 @@ def train(cfg: dict, run_id: str | None = None, model=None, progress: bool = Fal
             "steps": steps,
             "rows_per_step": accum * batch_size,
             "examples": len(examples),
+            "dropped_copies": 0 if batches.dropped is None else int(batches.dropped.sum()),
             "final_loss": last_loss,
             "cache": str(cache_dir),
             "seconds_this_session": round(time.monotonic() - began, 1),
