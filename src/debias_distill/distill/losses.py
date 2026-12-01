@@ -21,13 +21,15 @@ def truncated_kl(
     watch_logp: torch.Tensor,
     k: int | None = None,
     use_watch: bool = True,
+    watch_weights: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Mean KL(teacher || student) over positions.
 
     student_logits [..., vocab]; top_ids / top_logp [..., K] sorted by descending
     probability; watch_ids [W]; watch_logp [..., W]. `k` keeps only the first k of the
     top tokens and `use_watch=False` drops the watch-list; the mass they carried moves
-    to the rest bucket (the truncation ablation).
+    to the rest bucket (the truncation ablation). `watch_weights` [W] scales the KL
+    contribution of each watch-list token when `use_watch` is True.
     """
     ids, logp = top_ids[..., :k], top_logp[..., :k]
     if use_watch:
@@ -42,8 +44,12 @@ def truncated_kl(
     kept = student_logp.logsumexp(-1).exp().clamp(max=MAX_KEPT)
     student_rest = torch.log1p(-kept)
 
-    kl = (teacher * (teacher.clamp_min(1e-30).log() - student_logp)).sum(-1)
-    kl = kl + teacher_rest * (teacher_rest.log() - student_rest)
+    terms = teacher * (teacher.clamp_min(1e-30).log() - student_logp)
+    if use_watch and watch_weights is not None:
+        weights = torch.ones(ids.shape[-1], dtype=terms.dtype, device=terms.device)
+        weights[-watch_ids.shape[0] :] = watch_weights.to(dtype=terms.dtype, device=terms.device)
+        terms = terms * weights
+    kl = terms.sum(-1) + teacher_rest * (teacher_rest.log() - student_rest)
     return kl.mean()
 
 
