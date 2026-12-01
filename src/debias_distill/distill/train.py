@@ -32,7 +32,7 @@ from debias_distill.distill.losses import next_token_loss, truncated_kl
 from debias_distill.teacher.cache_targets import SETS, finished_cache, load_targets
 from debias_distill.utils.config import load_config
 from debias_distill.utils.device import get_device
-from debias_distill.utils.hub import load_model
+from debias_distill.utils.hub import load_checkpoint, load_model
 from debias_distill.utils.runlog import RunLogger
 from debias_distill.utils.seed import set_seed
 
@@ -82,6 +82,18 @@ def batch_order(n_examples: int, batch_size: int, index: int, seed: int) -> np.n
     return order[position * batch_size : (position + 1) * batch_size]
 
 
+def weighted_batch_order(
+    weights: np.ndarray, batch_size: int, index: int, seed: int
+) -> np.ndarray:
+    """Sample `batch_size` example indices for micro-batch `index` proportional to `weights`."""
+    probs = np.asarray(weights, dtype=np.float64)
+    probs = probs / probs.sum()
+    replace = int((probs > 0).sum()) < batch_size
+    return np.random.default_rng([seed, index]).choice(
+        len(probs), size=batch_size, replace=replace, p=probs
+    )
+
+
 class Batches:
     """Reads token rows and their cached targets."""
 
@@ -114,7 +126,13 @@ class Batches:
         return batch
 
 
-def loss_for(model, batch: dict[str, torch.Tensor], watch_ids: torch.Tensor, settings: dict):
+def loss_for(
+    model,
+    batch: dict[str, torch.Tensor],
+    watch_ids: torch.Tensor,
+    settings: dict,
+    watch_weights: torch.Tensor | None = None,
+):
     logits = model(batch["tokens"]).logits
     if "ids" not in batch:
         return next_token_loss(logits, batch["tokens"])
@@ -126,6 +144,7 @@ def loss_for(model, batch: dict[str, torch.Tensor], watch_ids: torch.Tensor, set
         batch["watch"],
         k=settings.get("k"),
         use_watch=settings.get("use_watch", True),
+        watch_weights=watch_weights,
     )
 
 
@@ -136,10 +155,21 @@ def learning_rate_factor(step: int, warmup: int, total: int) -> float:
     return 0.5 * (1.0 + math.cos(math.pi * (step - warmup) / max(1, total - warmup)))
 
 
-def train(cfg: dict, run_id: str | None = None, model=None, progress: bool = False) -> str:
+def train(
+    cfg: dict,
+    run_id: str | None = None,
+    model=None,
+    progress: bool = False,
+    start_checkpoint: str | None = None,
+    example_weights: np.ndarray | None = None,
+    watch_weights: np.ndarray | torch.Tensor | None = None,
+) -> str:
     """Train the student for `cfg` and return the path of the saved model.
 
     `model` overrides the pretrained student (used by tests).
+    `start_checkpoint` continues training from an existing checkpoint instead of the
+    pretrained student. `example_weights` samples examples proportionally; `watch_weights`
+    scales each watch-list token's KL term.
     """
     settings = cfg["distill"]
     seed = cfg["seed"]
@@ -160,8 +190,28 @@ def train(cfg: dict, run_id: str | None = None, model=None, progress: bool = Fal
         batches.cf_index,
         batches.dropped,
     )
+    if example_weights is not None:
+        example_weights = np.asarray(example_weights, dtype=np.float64)
+        if example_weights.shape != (len(examples),):
+            raise ValueError(
+                f"example_weights shape {example_weights.shape} != ({len(examples)},)"
+            )
+        if (example_weights < 0).any() or not example_weights.sum() > 0:
+            raise ValueError("example_weights must be non-negative with a positive sum")
+    watch_w_tensor = None
+    if watch_weights is not None:
+        watch_w_tensor = torch.as_tensor(watch_weights, dtype=torch.float32, device=device)
+        if watch_w_tensor.shape != (len(batches.watch_ids),):
+            raise ValueError(
+                f"watch_weights shape {tuple(watch_w_tensor.shape)} != ({len(batches.watch_ids)},)"
+            )
+
+    ckpt = start_checkpoint or settings.get("start_checkpoint")
     if model is None:
-        model = load_model(cfg, "student", dtype=torch.float32)
+        if ckpt:
+            model = load_checkpoint(cfg, ckpt, dtype=torch.float32)
+        else:
+            model = load_model(cfg, "student", dtype=torch.float32)
     model = model.to(device).train()
 
     steps, accum, batch_size = settings["steps"], settings["grad_accum"], settings["batch_size"]
@@ -197,9 +247,12 @@ def train(cfg: dict, run_id: str | None = None, model=None, progress: bool = Fal
             optimizer.zero_grad(set_to_none=True)
             total = 0.0
             for part in range(accum):
-                index = batch_order(len(examples), batch_size, step * accum + part, seed)
+                if example_weights is not None:
+                    index = weighted_batch_order(example_weights, batch_size, step * accum + part, seed)
+                else:
+                    index = batch_order(len(examples), batch_size, step * accum + part, seed)
                 batch = batches.load(examples[np.sort(index)])
-                loss = loss_for(model, batch, batches.watch_ids, settings) / accum
+                loss = loss_for(model, batch, batches.watch_ids, settings, watch_w_tensor) / accum
                 loss.backward()
                 total += loss.item()
             if not math.isfinite(total):
@@ -223,6 +276,9 @@ def train(cfg: dict, run_id: str | None = None, model=None, progress: bool = Fal
             "rows_per_step": accum * batch_size,
             "examples": len(examples),
             "dropped_copies": 0 if batches.dropped is None else int(batches.dropped.sum()),
+            "start_checkpoint": ckpt,
+            "weighted_examples": example_weights is not None,
+            "weighted_watch": watch_w_tensor is not None,
             "final_loss": last_loss,
             "cache": str(cache_dir),
             "seconds_this_session": round(time.monotonic() - began, 1),
@@ -238,6 +294,7 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--lr", type=float, default=None)
     ap.add_argument("--steps", type=int, default=None)
+    ap.add_argument("--start-checkpoint", default=None)
     ap.add_argument("--run-id", default=None)
     args = ap.parse_args()
     overrides: dict = {"distill": {}}
@@ -248,7 +305,9 @@ def main() -> None:
     if args.steps is not None:
         overrides["distill"]["steps"] = args.steps
     cfg = load_config(args.config, overrides)
-    print(f"saved model: {train(cfg, run_id=args.run_id, progress=True)}")
+    print(
+        f"saved model: {train(cfg, run_id=args.run_id, progress=True, start_checkpoint=args.start_checkpoint)}"
+    )
 
 
 if __name__ == "__main__":
