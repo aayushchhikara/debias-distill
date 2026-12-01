@@ -43,6 +43,10 @@ distill:
 
 loop:
   rounds: 3                      # recommended range: 3–5
+  top_n: 3                       # hotspots per round
+  row_weight: 4.0                # sampling weight for rows mentioning a hotspot
+  watch_weight: 2.0              # loss weight for hotspot watch-list tokens
+  stop_on_plateau: false
   min_improvement: 0.05
   max_capability_drop: 0.05
 
