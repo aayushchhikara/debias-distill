@@ -22,9 +22,6 @@ dependencies = [
 [tool.poetry]
 packages = [{ include = "debias_distill", from = "src" }]
 
-[tool.poetry.group.eval.dependencies]
-lm-eval = ">=0.4"
-
 [tool.poetry.group.dev.dependencies]
 pytest = ">=8.0"
 ruff = ">=0.5"

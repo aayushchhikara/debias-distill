@@ -7,7 +7,7 @@ Requires pyenv (Python 3.12, pinned in `.python-version`) and Poetry 2.x.
 
 ```bash
 poetry env use "$(pyenv which python)"
-poetry install --with eval,dev
+poetry install --with dev
 poetry run pytest
 ```
 
