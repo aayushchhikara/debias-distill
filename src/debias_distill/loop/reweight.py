@@ -86,7 +86,9 @@ def build_focus_weights(
 
     patterns = occupation_patterns(tokenizer, hotspots)
     orig_hits = mentions_any(np.asarray(tokens[0]), patterns)
-    cf_hits = mentions_any(np.asarray(tokens[1]), patterns) if len(tokens[1]) else np.zeros(0, dtype=bool)
+    cf_hits = (
+        mentions_any(np.asarray(tokens[1]), patterns) if len(tokens[1]) else np.zeros(0, dtype=bool)
+    )
     is_copy = examples[:, 0] == 1
     example_hits = np.zeros(len(examples), dtype=bool)
     example_hits[~is_copy] = orig_hits[examples[~is_copy, 1]]

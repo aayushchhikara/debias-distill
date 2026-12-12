@@ -61,9 +61,7 @@ def test_weighted_batch_order_is_deterministic_and_respects_weights():
     assert np.array_equal(a, b)
     assert len(a) == 2
 
-    hits = sum(
-        2 in weighted_batch_order(weights, batch_size=2, index=i, seed=7) for i in range(40)
-    )
+    hits = sum(2 in weighted_batch_order(weights, batch_size=2, index=i, seed=7) for i in range(40))
     assert hits > 30
 
 
@@ -162,7 +160,12 @@ def test_run_loop_focus_control_and_safety_stop(tmp_path, monkeypatch):
         {
             "seed": 1,
             "data": {"experiments_dir": str(tmp_path)},
-            "loop": {"rounds": 3, "steps_per_round": 4, "warmup_steps": 1, "max_capability_drop": 0.05},
+            "loop": {
+                "rounds": 3,
+                "steps_per_round": 4,
+                "warmup_steps": 1,
+                "max_capability_drop": 0.05,
+            },
         },
     )
     start_ckpt = tmp_path / "armE_seed1" / "checkpoint"
@@ -172,7 +175,9 @@ def test_run_loop_focus_control_and_safety_stop(tmp_path, monkeypatch):
     base_eval = tmp_path / "eval_armE_seed1_dev"
     base_eval.mkdir()
     (base_eval / "record.json").write_text(
-        json.dumps({"bias": {"mean_abs_log_ratio": {"value": 0.50}}, "capability": {"perplexity": 40.0}})
+        json.dumps(
+            {"bias": {"mean_abs_log_ratio": {"value": 0.50}}, "capability": {"perplexity": 40.0}}
+        )
     )
 
     calls: list[dict] = []
@@ -188,12 +193,21 @@ def test_run_loop_focus_control_and_safety_stop(tmp_path, monkeypatch):
             "hotspot_watch_tokens": 2,
         }
 
-    def fake_train(round_cfg, run_id=None, progress=False, start_checkpoint=None, example_weights=None, watch_weights=None):
+    def fake_train(
+        round_cfg,
+        run_id=None,
+        progress=False,
+        start_checkpoint=None,
+        example_weights=None,
+        watch_weights=None,
+        weighted_sampling=False,
+    ):
         calls.append(
             {
                 "run_id": run_id,
                 "start": start_checkpoint,
                 "weighted": example_weights is not None,
+                "same_sampler": weighted_sampling,
                 "steps": round_cfg["distill"]["steps"],
             }
         )
@@ -230,3 +244,4 @@ def test_run_loop_focus_control_and_safety_stop(tmp_path, monkeypatch):
     assert control["stopped_reason"] == "capability_drop"
     assert len(control["rounds"]) == 2
     assert not any(c["weighted"] for c in calls[3:])
+    assert all(c["same_sampler"] for c in calls)  # focus and control use the same sampler
