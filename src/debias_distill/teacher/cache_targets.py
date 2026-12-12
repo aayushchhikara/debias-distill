@@ -34,6 +34,7 @@ import numpy as np
 import torch
 from tqdm import tqdm
 
+from debias_distill.data.copy_filter import REFERENTS_FILE
 from debias_distill.data.swaps import load_swap_pairs
 from debias_distill.data.templates import load_names, load_occupations
 from debias_distill.teacher.align import align, build_token_map
@@ -145,7 +146,14 @@ def _plan(cfg: dict):
     watch = watch_token_ids(tokenizer, load_occupations("train", templates_dir))
 
     inputs = {name: corpus / name for name in ("train_tokens.npy", "cf_tokens.npy", "cf_index.npy")}
-    inputs.update({f"swaps/{p.name}": p for p in sorted(swaps_dir.iterdir()) if p.is_file()})
+    # The referent list only filters copies at training time; it is not a teacher input.
+    inputs.update(
+        {
+            f"swaps/{p.name}": p
+            for p in sorted(swaps_dir.iterdir())
+            if p.is_file() and p.name != REFERENTS_FILE
+        }
+    )
     inputs["names/train"] = templates_dir / "train" / "names.tsv"
     inputs["occupations/train"] = templates_dir / "train" / "occupations.txt"
     out = Path(cfg["data"]["cache_dir"]) / _cache_key(cfg, inputs, watch)

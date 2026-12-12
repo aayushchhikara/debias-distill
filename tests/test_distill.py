@@ -290,3 +290,22 @@ def test_marking_copies_with_a_kept_referent_before_a_flipped_pronoun(tok):
         originals, copies, np.arange(3), _token_ids(tok, ["Mike"]), pronoun_ids(tok)
     )
     assert marked.tolist() == [True, False, False]  # the referent must come before the pronoun
+
+
+def test_cache_key_ignores_the_referent_list_but_not_swap_inputs(toy_setup, tmp_path):
+    import shutil
+
+    from debias_distill.data.copy_filter import REFERENTS_FILE
+    from debias_distill.teacher.cache_targets import _plan
+
+    cfg, _ = toy_setup
+    swaps = tmp_path / "swaps"
+    shutil.copytree("data/swaps", swaps)
+    cfg = copy.deepcopy(cfg)
+    cfg["data"]["swaps_dir"] = str(swaps)
+    (swaps / REFERENTS_FILE).unlink()
+    without = _plan(cfg)[0]
+    (swaps / REFERENTS_FILE).write_text("Mike\n")
+    assert _plan(cfg)[0] == without  # filtering copies does not change teacher targets
+    (swaps / "blockers.txt").write_text("pregnant\n")
+    assert _plan(cfg)[0] != without
