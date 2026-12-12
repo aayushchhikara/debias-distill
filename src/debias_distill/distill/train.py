@@ -82,9 +82,7 @@ def batch_order(n_examples: int, batch_size: int, index: int, seed: int) -> np.n
     return order[position * batch_size : (position + 1) * batch_size]
 
 
-def weighted_batch_order(
-    weights: np.ndarray, batch_size: int, index: int, seed: int
-) -> np.ndarray:
+def weighted_batch_order(weights: np.ndarray, batch_size: int, index: int, seed: int) -> np.ndarray:
     """Sample `batch_size` example indices for micro-batch `index` proportional to `weights`."""
     probs = np.asarray(weights, dtype=np.float64)
     probs = probs / probs.sum()
@@ -163,13 +161,16 @@ def train(
     start_checkpoint: str | None = None,
     example_weights: np.ndarray | None = None,
     watch_weights: np.ndarray | torch.Tensor | None = None,
+    weighted_sampling: bool = False,
 ) -> str:
     """Train the student for `cfg` and return the path of the saved model.
 
     `model` overrides the pretrained student (used by tests).
     `start_checkpoint` continues training from an existing checkpoint instead of the
     pretrained student. `example_weights` samples examples proportionally; `watch_weights`
-    scales each watch-list token's KL term.
+    scales each watch-list token's KL term. `weighted_sampling` with no `example_weights`
+    samples uniformly with the same sampler, so a uniform control draws batches the same
+    way as a reweighted run.
     """
     settings = cfg["distill"]
     seed = cfg["seed"]
@@ -190,12 +191,12 @@ def train(
         batches.cf_index,
         batches.dropped,
     )
+    if example_weights is None and weighted_sampling:
+        example_weights = np.ones(len(examples))
     if example_weights is not None:
         example_weights = np.asarray(example_weights, dtype=np.float64)
         if example_weights.shape != (len(examples),):
-            raise ValueError(
-                f"example_weights shape {example_weights.shape} != ({len(examples)},)"
-            )
+            raise ValueError(f"example_weights shape {example_weights.shape} != ({len(examples)},)")
         if (example_weights < 0).any() or not example_weights.sum() > 0:
             raise ValueError("example_weights must be non-negative with a positive sum")
     watch_w_tensor = None
@@ -248,7 +249,9 @@ def train(
             total = 0.0
             for part in range(accum):
                 if example_weights is not None:
-                    index = weighted_batch_order(example_weights, batch_size, step * accum + part, seed)
+                    index = weighted_batch_order(
+                        example_weights, batch_size, step * accum + part, seed
+                    )
                 else:
                     index = batch_order(len(examples), batch_size, step * accum + part, seed)
                 batch = batches.load(examples[np.sort(index)])

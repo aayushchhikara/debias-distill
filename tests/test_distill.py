@@ -292,6 +292,17 @@ def test_marking_copies_with_a_kept_referent_before_a_flipped_pronoun(tok):
     assert marked.tolist() == [True, False, False]  # the referent must come before the pronoun
 
 
+def test_uniform_weighted_sampling_matches_unit_weights(toy_run, tiny_lm):
+    """A control with `weighted_sampling` trains exactly like a run with all-ones weights."""
+    n = len(np.load(f"{toy_run['data']['corpus_dir']}/train_tokens.npy"))
+    uniform = train(toy_run, run_id="uniform", model=tiny_lm(), weighted_sampling=True)
+    ones = train(toy_run, run_id="ones", model=tiny_lm(), example_weights=np.ones(n))
+    a, b = weights(uniform), weights(ones)
+    assert all(torch.equal(a[name], b[name]) for name in a)
+    summary = json.loads((Path(uniform).parent / "train_summary.json").read_text())
+    assert summary["weighted_examples"]
+
+
 def test_cache_key_ignores_the_referent_list_but_not_swap_inputs(toy_setup, tmp_path):
     import shutil
 

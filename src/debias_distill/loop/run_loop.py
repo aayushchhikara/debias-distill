@@ -26,7 +26,9 @@ def round_budget(cfg: dict) -> tuple[int, int]:
         n_rows = len(np.load(corpus / "train_tokens.npy", mmap_mode="r"))
         cf_index = np.load(corpus / "cf_index.npy")
         dropped = np.load(corpus / DROPPED_FILE) if settings.get("drop_copies") else None
-        n_examples = len(build_examples(settings["data"], settings["target"], n_rows, cf_index, dropped))
+        n_examples = len(
+            build_examples(settings["data"], settings["target"], n_rows, cf_index, dropped)
+        )
         rows_per_step = settings["batch_size"] * settings["grad_accum"]
         steps = max(1, round(0.25 * n_examples / rows_per_step))
     warmup = (
@@ -68,7 +70,9 @@ def run_loop(
     loop_dir = exp_dir / run_id
     loop_dir.mkdir(parents=True, exist_ok=True)
 
-    base_label = Path(start_checkpoint).parent.name if Path(start_checkpoint).is_dir() else start_checkpoint
+    base_label = (
+        Path(start_checkpoint).parent.name if Path(start_checkpoint).is_dir() else start_checkpoint
+    )
     base_record = _eval_dev(start_checkpoint, cfg, f"eval_{base_label}_dev", progress)
     base_ppl = base_record["capability"]["perplexity"]
     prev_bias = base_record["bias"]["mean_abs_log_ratio"]["value"]
@@ -105,6 +109,7 @@ def run_loop(
             start_checkpoint=current_checkpoint,
             example_weights=example_weights,
             watch_weights=watch_weights,
+            weighted_sampling=True,  # focus and control draw batches with the same sampler
         )
         dev_record = _eval_dev(next_checkpoint, cfg, round_eval_id, progress)
         dev_bias = dev_record["bias"]["mean_abs_log_ratio"]["value"]
