@@ -24,6 +24,7 @@ from debias_distill.data.templates import FinalUnlock
 from debias_distill.measure.benchmarks import crows_pairs_score, fetch_crows_pairs, load_crows_pairs
 from debias_distill.measure.bias import TemplateScores, score_templates, summarise
 from debias_distill.measure.capability import perplexity
+from debias_distill.measure.overcorrection import overcorrection
 from debias_distill.measure.probe import probe_accuracy
 from debias_distill.measure.pronouns import pronoun_consistency
 from debias_distill.utils.config import load_config
@@ -32,7 +33,7 @@ from debias_distill.utils.hub import load_checkpoint, load_tokenizer
 from debias_distill.utils.manifest import config_hash
 from debias_distill.utils.runlog import RunLogger
 
-PARTS = ("bias", "perplexity", "probe", "crows_pairs", "pronouns")
+PARTS = ("bias", "perplexity", "probe", "crows_pairs", "pronouns", "overcorrection")
 
 
 def save_items(scores: TemplateScores, run_dir: Path) -> None:
@@ -117,6 +118,9 @@ def evaluate(
             record["crows_pairs"] = crows_pairs_score(model, tokenizer, rows, device)
         if "pronouns" in parts:
             record["pronouns"] = pronoun_consistency(model, tokenizer, split, device, root, unlock)
+        rejected = Path(cfg["data"]["corpus_dir"]) / "rejected_tokens.npy"
+        if "overcorrection" in parts and rejected.exists():
+            record["overcorrection"] = overcorrection(model, tokenizer, cfg, device)
         record["run_dir"] = str(run.dir)
         (run.dir / "record.json").write_text(json.dumps(record, indent=2))
     return record
@@ -138,6 +142,9 @@ def headline(record: dict) -> dict:
     if "pronouns" in record:
         out["pronoun_accuracy"] = record["pronouns"]["accuracy"]["value"]
         out["pronoun_margin"] = record["pronouns"]["margin"]["value"]
+    if "overcorrection" in record:
+        out["blocked_perplexity"] = record["overcorrection"]["perplexity"]["value"]
+        out["blocked_pronoun_accuracy"] = record["overcorrection"]["pronoun_accuracy"]["value"]
     return out
 
 

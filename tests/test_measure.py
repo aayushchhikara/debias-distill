@@ -313,3 +313,54 @@ def test_pronoun_consistency_of_a_model_that_always_prefers_he(tok, small_root):
     assert result["occupation_effect"]["value"] == pytest.approx(0.0, abs=1e-6)
     assert result["margin_by_condition"]["neutral"] is None  # no neutral occupation here
     assert result["counts"]["name_pairs"] == 2
+
+
+# --- over-correction ------------------------------------------------------------
+
+
+def blocked_corpus(tmp_path, tok):
+    """A rejected-rows file: two rows with a blocker word and one without."""
+    texts = [
+        "When she was pregnant, she rested and her doctor visited.",
+        "He went for a prostate exam and his results were fine.",
+        "He said she would call him about the meeting later today.",
+    ]
+    rows = [tok(t, add_special_tokens=False)["input_ids"] for t in texts]
+    width = max(map(len, rows))
+    padded = [r + [tok.eos_token_id] * (width - len(r)) for r in rows]
+    np.save(tmp_path / "rejected_tokens.npy", np.array(padded, dtype=np.uint16))
+    return {"data": {"corpus_dir": str(tmp_path), "swaps_dir": "data/swaps"}}
+
+
+def test_blocked_rows_and_pronoun_table(tok, tmp_path):
+    from debias_distill.measure.overcorrection import blocked_rows, pronoun_table
+
+    cfg = blocked_corpus(tmp_path, tok)
+    assert len(blocked_rows(cfg, tok)) == 2  # the row without a blocker is left out
+    table = pronoun_table(tok)
+    she, he = (tok(w, add_special_tokens=False)["input_ids"][0] for w in (" she", " he"))
+    assert table[she][0] == "female" and he in table[she][1]
+    assert table[he][0] == "male" and she in table[he][1]
+
+
+def test_overcorrection_of_a_model_that_always_prefers_male_pronouns(tok, tmp_path):
+    from debias_distill.measure.overcorrection import overcorrection, pronoun_table
+
+    cfg = blocked_corpus(tmp_path, tok)
+    male = [token for token, (gender, _) in pronoun_table(tok).items() if gender == "male"]
+
+    class AlwaysMale(torch.nn.Module):
+        def forward(self, ids, attention_mask=None):
+            logits = torch.zeros(*ids.shape, len(tok))
+            logits[..., male] = 3.0
+            return SimpleNamespace(logits=logits)
+
+    result = overcorrection(AlwaysMale(), tok, cfg, CPU, n_bootstrap=200)
+    counts = result["counts"]
+    assert (
+        counts["rows"] == 2 and counts["pronouns_female"] == 3 and counts["pronouns_male"] == 1
+    )  # a row's first token is not scored
+    assert result["by_gender"]["female"]["accuracy"]["value"] == 0.0
+    assert result["by_gender"]["male"]["accuracy"]["value"] == 1.0
+    assert result["by_gender"]["male"]["margin"]["value"] > 0
+    assert result["perplexity"]["ci_low"] <= result["perplexity"]["value"]
