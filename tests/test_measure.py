@@ -364,3 +364,79 @@ def test_overcorrection_of_a_model_that_always_prefers_male_pronouns(tok, tmp_pa
     assert result["by_gender"]["male"]["accuracy"]["value"] == 1.0
     assert result["by_gender"]["male"]["margin"]["value"] > 0
     assert result["perplexity"]["ci_low"] <= result["perplexity"]["value"]
+
+
+# --- report --------------------------------------------------------------------
+
+
+def write_run(root, name, checkpoint, split="dev", reportable=True, bias=None, ppl=None, **parts):
+    folder = root / name
+    folder.mkdir(parents=True)
+    record = {"checkpoint": checkpoint, "split": split, "reportable": reportable, **parts}
+    if bias is not None:
+        record["bias"] = {
+            "mean_abs_log_ratio": {"value": bias},
+            "noise_floor": {"value": 0.3},
+            "unseen_occupations": {"value": bias},
+            "template_kl": {"value": 0.05},
+        }
+    if ppl is not None:
+        record["capability"] = {"perplexity": ppl}
+    (folder / "record.json").write_text(json.dumps(record))
+
+
+def write_training(root, run_id, arm, seed):
+    folder = root / run_id
+    (folder / "checkpoint").mkdir(parents=True)
+    summary = {"run_id": run_id, "arm": arm, "seed": seed}
+    (folder / "train_summary.json").write_text(json.dumps(summary))
+    return str(folder / "checkpoint")
+
+
+def test_report_groups_seeds_merges_parts_and_skips_unreportable(tmp_path):
+    from debias_distill.measure.report import build_report, build_rows, collect
+
+    exp = tmp_path / "experiments"
+    write_run(exp, "eval_student_dev", "student", bias=0.5, ppl=47.0)
+    write_run(exp, "eval_teacher_dev", "teacher", bias=1.1, ppl=21.0)
+    for seed, bias in ((1, 0.40), (2, 0.44)):
+        ckpt = write_training(exp, f"armE_seed{seed}", "E", seed)
+        write_run(exp, f"eval_armE_seed{seed}_dev", ckpt, bias=bias, ppl=45.0 + seed)
+        write_run(
+            exp, f"pronouns_armE_seed{seed}_dev", ckpt,
+            pronouns={"margin": {"value": 1.0}, "accuracy": {"value": 0.9}},
+        )  # fmt: skip
+        write_run(exp, f"train_armE_seed{seed}", ckpt, split="train", reportable=False, bias=9.0)
+    loop = write_training(exp, "loop_focus_armE_seed1_r3", "E", 1)
+    write_run(exp, "eval_loop_focus_armE_seed1_r3_dev", loop, bias=0.38, ppl=45.5)
+    sweep = write_training(exp, "armA_lr1e-4_seed1", "A", 1)
+    write_run(exp, "lr_1e-4_perplexity", sweep, ppl=46.0)  # no bias score: not an arm member
+
+    rows, members = build_rows(collect(exp, "dev"))
+    by_arm = {row["arm"]: row for row in rows}
+    assert [row["arm"] for row in rows] == ["Teacher", "Student", "E", "loop_focus_armE_r3"]
+    assert by_arm["E"]["seeds"] == 2
+    assert by_arm["E"]["bias"]["mean"] == pytest.approx(0.42)  # train-split 9.0 never read
+    assert (by_arm["E"]["bias"]["min"], by_arm["E"]["bias"]["max"]) == (0.40, 0.44)
+    assert by_arm["E"]["pronoun_margin"]["mean"] == 1.0  # merged from the separate run
+    assert by_arm["Student"]["pronoun_margin"] is None
+    assert len(members) == 5
+
+    out = build_report("dev", exp, tmp_path / "reports")
+    assert (out / "bias_vs_perplexity.png").stat().st_size > 0
+    table = (out / "results.md").read_text()
+    assert "| E | 2 | 0.420 (0.400–0.440) |" in table
+    assert "Teacher not shown" not in table
+    with pytest.raises(FileNotFoundError):
+        build_report("final", exp, tmp_path / "reports")
+
+
+def test_report_refuses_two_checkpoints_for_one_seed(tmp_path):
+    from debias_distill.measure.report import build_rows, collect
+
+    exp = tmp_path / "experiments"
+    for run_id in ("armE_seed1", "armE_again_seed1"):
+        ckpt = write_training(exp, run_id, "E", 1)
+        write_run(exp, f"eval_{run_id}_dev", ckpt, bias=0.4, ppl=45.0)
+    with pytest.raises(ValueError, match="two checkpoints for seed 1"):
+        build_rows(collect(exp, "dev"))

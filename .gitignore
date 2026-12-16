@@ -30,3 +30,6 @@ data/templates/final/*
 # Markdown stays local until there's something to publish (README is the only exception)
 *.md
 !README.md
+# Results tables and plots stay local until publishing
+reports/*
+!reports/.gitkeep
