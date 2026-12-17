@@ -440,3 +440,23 @@ def test_report_refuses_two_checkpoints_for_one_seed(tmp_path):
         write_run(exp, f"eval_{run_id}_dev", ckpt, bias=0.4, ppl=45.0)
     with pytest.raises(ValueError, match="two checkpoints for seed 1"):
         build_rows(collect(exp, "dev"))
+
+
+def test_report_plot_keeps_only_the_last_loop_round():
+    from debias_distill.measure.report import _plotted
+
+    stat = {"mean": 1.0, "min": 1.0, "max": 1.0}
+    rows = [
+        {"arm": a, "bias": stat, "perplexity": stat}
+        for a in (
+            "Teacher",
+            "E",
+            "loop_focus_armE_r1",
+            "loop_focus_armE_r3",
+            "loop_focus_armE_r2",
+            "loop_control_armE_r1",
+            "loop_control_armE_r2",
+        )
+    ]
+    shown = [r["arm"] for r in _plotted(rows, include_teacher=False)]
+    assert shown == ["E", "loop_focus_armE_r3", "loop_control_armE_r2"]
