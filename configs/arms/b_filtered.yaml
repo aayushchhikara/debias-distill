@@ -3,4 +3,4 @@
 base: b.yaml
 distill:
   arm: B_filtered
-  drop_copies: true
+  drop_copies: marked

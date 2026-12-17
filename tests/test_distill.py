@@ -320,3 +320,32 @@ def test_cache_key_ignores_the_referent_list_but_not_swap_inputs(toy_setup, tmp_
     assert _plan(cfg)[0] == without  # filtering copies does not change teacher targets
     (swaps / "blockers.txt").write_text("pregnant\n")
     assert _plan(cfg)[0] != without
+
+
+def test_matched_drop_keeps_the_size_and_flip_counts_of_the_marked_set(tok, tmp_path, monkeypatch):
+    from debias_distill.data import copy_filter
+
+    marked = np.array([True, True, True] + [False] * 37)
+    flips = np.array([1, 1, 3] + [0] * 7 + [1] * 15 + [3] * 15)
+    dropped = copy_filter.matched_drop(marked, flips, seed=1)
+    assert sorted(flips[dropped]) == [1, 1, 3]
+    assert (dropped == copy_filter.matched_drop(marked, flips, seed=1)).all()
+    assert any((dropped != copy_filter.matched_drop(marked, flips, seed=s)).any() for s in (2, 3))
+
+    texts = [("he said he left", "she said she left"), ("he left the house", "she left the house")]
+    rows = [[tok(t, add_special_tokens=False)["input_ids"] for t in pair] for pair in texts]
+    width = max(len(r) for pair in rows for r in pair)
+    pad = [[r + [tok.eos_token_id] * (width - len(r)) for r in pair] for pair in rows]
+    np.save(tmp_path / "train_tokens.npy", np.array([p[0] for p in pad]))
+    np.save(tmp_path / "cf_tokens.npy", np.array([p[1] for p in pad]))
+    np.save(tmp_path / "cf_index.npy", np.arange(2))
+    np.save(tmp_path / copy_filter.DROPPED_FILE, np.array([True, False]))
+    monkeypatch.setattr(copy_filter, "load_tokenizer", lambda cfg: tok)
+    cfg = {"seed": 1, "data": {"corpus_dir": str(tmp_path)}, "distill": {}}
+    assert copy_filter.load_dropped(cfg) is None
+    for mode in ("marked", "matched"):  # the only copy with two flips is the marked one
+        cfg["distill"]["drop_copies"] = mode
+        assert copy_filter.load_dropped(cfg).tolist() == [True, False]
+    cfg["distill"]["drop_copies"] = True
+    with pytest.raises(ValueError, match="drop_copies"):
+        copy_filter.load_dropped(cfg)

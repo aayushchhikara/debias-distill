@@ -3,4 +3,4 @@
 base: e.yaml
 distill:
   arm: E_filtered
-  drop_copies: true
+  drop_copies: marked

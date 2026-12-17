@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from debias_distill.data.copy_filter import DROPPED_FILE
+from debias_distill.data.copy_filter import load_dropped
 from debias_distill.distill.train import build_examples, train
 from debias_distill.loop.hotspots import score_hotspots
 from debias_distill.loop.reweight import build_focus_weights
@@ -25,7 +25,7 @@ def round_budget(cfg: dict) -> tuple[int, int]:
         corpus = Path(cfg["data"]["corpus_dir"])
         n_rows = len(np.load(corpus / "train_tokens.npy", mmap_mode="r"))
         cf_index = np.load(corpus / "cf_index.npy")
-        dropped = np.load(corpus / DROPPED_FILE) if settings.get("drop_copies") else None
+        dropped = load_dropped(cfg)
         n_examples = len(
             build_examples(settings["data"], settings["target"], n_rows, cf_index, dropped)
         )

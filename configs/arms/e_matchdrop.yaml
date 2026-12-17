@@ -1,0 +1,6 @@
+# Control for e_filtered.yaml: leaves out as many copies, with the same flipped-pronoun
+# counts, but drawn at random (data.copy_filter). Not one of the pre-registered arms.
+base: e.yaml
+distill:
+  arm: E_matchdrop
+  drop_copies: matched
