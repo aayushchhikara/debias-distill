@@ -176,31 +176,62 @@ def write_table(rows: list[dict], split: str, out: Path) -> None:
             writer.writerow([row["arm"], row["seeds"], *values])
 
 
+LOOP_ROUND = re.compile(r"^loop_(focus|control)_(.+)_r(\d+)$")
+LOOP_STYLE = {"focus": ("^", "#d97706"), "control": ("D", "#7c3aed")}
+
+
+def _plotted(rows: list[dict], include_teacher: bool) -> list[dict]:
+    """Rows to draw: each loop mode only at its last round, so the labels stay readable."""
+    last: dict[tuple[str, str], int] = {}
+    for row in rows:
+        if m := LOOP_ROUND.match(row["arm"]):
+            key = (m[1], m[2])
+            last[key] = max(last.get(key, 0), int(m[3]))
+    shown = []
+    for row in rows:
+        if not (row["bias"] and row["perplexity"]):
+            continue
+        if row["arm"] == "Teacher" and not include_teacher:
+            continue
+        m = LOOP_ROUND.match(row["arm"])
+        if m and int(m[3]) != last[(m[1], m[2])]:
+            continue
+        shown.append(row)
+    return shown
+
+
 def write_plot(rows: list[dict], split: str, out: Path, include_teacher: bool = False) -> None:
-    shown = [
-        r
-        for r in rows
-        if r["bias"] and r["perplexity"] and (include_teacher or r["arm"] != "Teacher")
-    ]
+    shown = _plotted(rows, include_teacher)
     fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
     for row in shown:
         x, y = row["perplexity"], row["bias"]
-        reference = row["arm"] in ("Teacher", "Student")
+        loop = LOOP_ROUND.match(row["arm"])
+        if loop:
+            marker, color = LOOP_STYLE[loop[1]]
+            label = f"{loop[2].removeprefix('arm')} + loop {loop[1]}, round {loop[3]}"
+        elif row["arm"] in ("Teacher", "Student"):
+            marker, color, label = "s", "#6b7280", None
+        else:
+            marker, color, label = "o", "#2563eb", None
         ax.errorbar(
             x["mean"],
             y["mean"],
             xerr=[[x["mean"] - x["min"]], [x["max"] - x["mean"]]],
             yerr=[[y["mean"] - y["min"]], [y["max"] - y["mean"]]],
-            fmt="s" if reference else "o",
-            color="#6b7280" if reference else "#2563eb",
+            fmt=marker,
+            color=color,
             ecolor="#9ca3af",
             capsize=3,
             markersize=6,
+            label=label,
         )
-        ax.annotate(
-            row["arm"], (x["mean"], y["mean"]), xytext=(6, 4), textcoords="offset points",
-            fontsize=8,
-        )  # fmt: skip
+        if not loop:
+            ax.annotate(
+                row["arm"], (x["mean"], y["mean"]), xytext=(6, 4), textcoords="offset points",
+                fontsize=8,
+            )  # fmt: skip
+    if any(LOOP_ROUND.match(r["arm"]) for r in shown):
+        ax.legend(fontsize=8, loc="best", title="Earlier rounds: see the table", title_fontsize=7)
     ax.set_xlabel("Held-out perplexity (lower is better)")
     ax.set_ylabel("Bias score (lower is better)")
     title = f"Bias vs capability ({split}); bars show the seed range"
