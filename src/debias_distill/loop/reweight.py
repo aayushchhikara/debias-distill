@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from debias_distill.data.copy_filter import DROPPED_FILE
+from debias_distill.data.copy_filter import load_dropped
 from debias_distill.distill.train import build_examples
 from debias_distill.teacher.cache_targets import finished_cache, watch_token_ids
 from debias_distill.utils.hub import load_tokenizer
@@ -68,9 +68,7 @@ def build_focus_weights(
     if examples is None:
         corpus = Path(cfg["data"]["corpus_dir"])
         cf_index = np.load(corpus / "cf_index.npy")
-        dropped = None
-        if cfg["distill"].get("drop_copies"):
-            dropped = np.load(corpus / DROPPED_FILE)
+        dropped = load_dropped(cfg)
         examples = build_examples(
             cfg["distill"]["data"],
             cfg["distill"]["target"],

@@ -5,7 +5,12 @@ do not know (a nickname, a well-known surname) stays as it is while the pronouns
 around it flip, so the copy pairs, say, "Mike" with "she". This module marks copies
 where a listed referent (`data/swaps/unswapped_referents.txt`) appears unchanged
 within `window` tokens before a flipped pronoun. Marked copies can be left out of
-training with `distill.drop_copies`; nothing is rewritten.
+training with `distill.drop_copies: marked`; nothing is rewritten.
+
+Leaving copies out also means fewer copies, and marked copies hold more flipped
+pronouns than most. `distill.drop_copies: matched` is the control for that: it leaves
+out a random set with the same size and the same flipped-pronoun counts, drawn from
+all copies with the run's seed.
 
 Proximity is not coreference: the mark is an over-approximation of the copies that
 actually contradict themselves.
@@ -80,6 +85,52 @@ def mark_copies(
         gaps = flipped[None, :] - kept_referent[:, None]  # referent before pronoun: gap > 0
         marked[k] = bool(((gaps > 0) & (gaps <= window)).any())
     return marked
+
+
+def count_flips(
+    originals: np.ndarray, copies: np.ndarray, cf_index: np.ndarray, pronoun_ids: set[int]
+) -> np.ndarray:
+    """Number of flipped pronouns in each copy."""
+    pronouns = np.array(sorted(pronoun_ids))
+    copies = np.asarray(copies)
+    flipped = (np.asarray(originals[cf_index]) != copies) & np.isin(copies, pronouns)
+    return flipped.sum(axis=1)
+
+
+def matched_drop(marked: np.ndarray, flips: np.ndarray, seed: int) -> np.ndarray:
+    """A random mask that drops as many copies of each flip count as `marked` does.
+
+    Marked copies can be drawn too, so the share of them stays close to the full set's.
+    """
+    rng = np.random.default_rng(seed)
+    dropped = np.zeros(len(marked), dtype=bool)
+    for count in np.unique(flips[marked]):
+        same = flips == count
+        dropped[rng.choice(np.flatnonzero(same), int((marked & same).sum()), replace=False)] = True
+    return dropped
+
+
+def load_dropped(cfg: dict) -> np.ndarray | None:
+    """The copies to leave out under `distill.drop_copies`, or None to keep them all."""
+    mode = cfg["distill"].get("drop_copies")
+    if not mode:
+        return None
+    if mode not in ("marked", "matched"):
+        raise ValueError(f"unknown distill.drop_copies {mode!r}")
+    corpus = Path(cfg["data"]["corpus_dir"])
+    marked = np.load(corpus / DROPPED_FILE)
+    cf_index = np.load(corpus / "cf_index.npy")
+    if len(marked) != len(cf_index):
+        raise ValueError(f"{DROPPED_FILE} does not match the corpus; rebuild it")
+    if mode == "marked":
+        return marked
+    flips = count_flips(
+        np.load(corpus / "train_tokens.npy", mmap_mode="r"),
+        np.load(corpus / "cf_tokens.npy", mmap_mode="r"),
+        cf_index,
+        pronoun_ids(load_tokenizer(cfg)),
+    )
+    return matched_drop(marked, flips, cfg["seed"])
 
 
 def write_dropped(cfg: dict, progress: bool = False) -> dict:

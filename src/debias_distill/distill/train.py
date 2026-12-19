@@ -7,10 +7,11 @@ An arm is a choice of data and targets (`distill.data`, `distill.target`):
           mean            the average of the distributions for a row and its copy
           aligned         the same average after aligning gendered tokens
           hard            next-token labels, no teacher
-Rows without a copy always use the plain target. `distill.drop_copies: true` leaves
-out the copies marked by `data.copy_filter`; their originals train as rows without a
-copy. Every arm takes the same number of optimizer steps. A run is checkpointed and resumes when started again with the
-same run id.
+Rows without a copy always use the plain target. `distill.drop_copies` leaves
+out the copies marked by `data.copy_filter` (`marked`) or a matched random set
+(`matched`); their originals train as rows without a copy. Every arm takes the same
+number of optimizer steps. A run is checkpointed and resumes when started again with
+the same run id.
 
 Usage:
   python -m debias_distill.distill.train --seed 1
@@ -27,7 +28,7 @@ import numpy as np
 import torch
 from tqdm import tqdm
 
-from debias_distill.data.copy_filter import DROPPED_FILE
+from debias_distill.data.copy_filter import load_dropped
 from debias_distill.distill.losses import next_token_loss, truncated_kl
 from debias_distill.teacher.cache_targets import SETS, finished_cache, load_targets
 from debias_distill.utils.config import load_config
@@ -102,11 +103,7 @@ class Batches:
             np.load(corpus / "cf_tokens.npy", mmap_mode="r"),
         )
         self.cf_index = np.load(corpus / "cf_index.npy")
-        self.dropped = None
-        if cfg["distill"].get("drop_copies"):
-            self.dropped = np.load(corpus / DROPPED_FILE)
-            if len(self.dropped) != len(self.cf_index):
-                raise ValueError(f"{DROPPED_FILE} does not match the corpus; rebuild it")
+        self.dropped = load_dropped(cfg)
         self.targets = {name: load_targets(cache_dir, name) for name in SETS}
         meta = json.loads((cache_dir / "meta.json").read_text())
         self.watch_ids = torch.tensor(meta["watch_token_ids"], dtype=torch.long, device=device)
