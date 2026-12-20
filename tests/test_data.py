@@ -227,8 +227,11 @@ def test_final_split_matches_recorded_hashes():
     verify_final_hashes()
 
 
-def test_ledger_is_empty_before_the_final_evaluation():
-    assert read_ledger() == []
+def test_ledger_holds_only_the_one_final_evaluation():
+    entries = read_ledger()
+    assert len(entries) == 1
+    assert entries[0]["run_id"] == "final_eval"
+    assert entries[0]["dirty"] is False
 
 
 def test_train_dev_disjoint():
